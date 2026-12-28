@@ -36,6 +36,7 @@ local S = {
     FastAttack = false, FARange = 60, FADelay = 0.05,
     Raid = false, RaidName = "Flame",
     AwakenFruit = false, AwakenSkill = false, RaidAwaken = true,
+    FruitFA = false, FruitDelay = 0.12,
     Mastery = false, MasteryType = "Blox Fruit", MasteryTarget = 0,
     MSkills = { Z = true, X = true, C = true, V = true, F = false },
 }
@@ -776,7 +777,7 @@ end
 task.spawn(function()
     while true do
         task.wait(S.FADelay)
-        if S.FastAttack and not (S.Mastery and S.MasteryType ~= "Sword") and RegAttack and RegHit and root() and hum() and hum().Health > 0 then
+        if S.FastAttack and (activeWeapon() == "Melee" or activeWeapon() == "Sword") and RegAttack and RegHit and root() and hum() and hum().Health > 0 then
             pcall(function()
                 if not hasMeleeOrSword() then equipType(S.Weapon == "Sword" and "Sword" or "Melee") end
                 local hits, first = fastAttackTargets()
@@ -877,6 +878,40 @@ local function raidStep()
         task.wait(2)
     end
 end
+
+------------------------------------------------------------------ FAST ATTACK DE FRUTA (LeftClickRemote)
+local function heldFruit()
+    local c = plr.Character; if not c then return end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and t.ToolTip == "Blox Fruit" then return t end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(math.max(S.FruitDelay, 0.12)) -- a referencia usa 0.12s como minimo
+        if S.FruitFA and root() and hum() and hum().Health > 0 then
+            pcall(function()
+                local tool = heldFruit()
+                local remote = tool and tool:FindFirstChild("LeftClickRemote")
+                if not remote then return end
+                local r = root()
+                local best, bd = nil, math.huge
+                for _, m in ipairs(workspace.Enemies:GetChildren()) do
+                    local hrp = m:FindFirstChild("HumanoidRootPart")
+                    if hrp and alive(m) then
+                        local d = (hrp.Position - r.Position).Magnitude
+                        if d <= S.FARange and d < bd then best, bd = hrp, d end
+                    end
+                end
+                if best then
+                    local dir = best.Position - r.Position
+                    if dir.Magnitude > 0 then remote:FireServer(dir.Unit, 1) end
+                end
+            end)
+        end
+    end
+end)
 
 local lastAwakenTry, lastAwakenSkill = 0, 0
 -- loops independentes (stats / haki / esp)
@@ -1114,6 +1149,7 @@ toggle(pf, "Maestria: skill X", function() return S.MSkills.X end, function(v) S
 toggle(pf, "Maestria: skill C", function() return S.MSkills.C end, function(v) S.MSkills.C = v end)
 toggle(pf, "Maestria: skill V", function() return S.MSkills.V end, function(v) S.MSkills.V = v end)
 toggle(pf, "Maestria: skill F", function() return S.MSkills.F end, function(v) S.MSkills.F = v end)
+toggle(pf, "Fast Attack de Fruta (fruta na mao)", function() return S.FruitFA end, function(v) S.FruitFA = v end)
 toggle(pf, "Fast Attack (Melee/Sword)", function() return S.FastAttack end, function(v) S.FastAttack = v end)
 input(pf, "Alcance do fast attack", function() return S.FARange end, function(v) S.FARange = math.clamp(tonumber(v) or S.FARange, 10, 200) end)
 input(pf, "Delay do fast attack (s)", function() return S.FADelay end, function(v) S.FADelay = math.clamp(tonumber(v) or S.FADelay, 0.02, 0.5) end)
@@ -1198,11 +1234,11 @@ local pcfg = newTab("Config")
 input(pcfg, "Velocidade do tween", function() return S.Speed end, function(v) S.Speed = math.clamp(tonumber(v) or S.Speed, 50, 600) end)
 input(pcfg, "Altura sobre o alvo", function() return S.Height end, function(v) S.Height = math.clamp(tonumber(v) or S.Height, 3, 40) end)
 button(pcfg, "Desligar tudo (reabra as abas p/ atualizar os toggles)", function()
-    S.Raid = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
+    S.Raid = false; S.FruitFA = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     setStatus("tudo desligado")
 end)
 button(pcfg, "Fechar hub", function()
-    S.Raid = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
+    S.Raid = false; S.FruitFA = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     gui:Destroy(); if getgenv then getgenv().BloxHubLoaded = nil end
 end)
 
