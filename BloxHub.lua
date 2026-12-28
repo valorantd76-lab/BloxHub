@@ -35,6 +35,7 @@ local S = {
     BossName = "", Island = nil,
     FastAttack = false, FARange = 60, FADelay = 0.05,
     Raid = false, RaidName = "Flame",
+    AwakenFruit = false, AwakenSkill = false,
     Mastery = false, MasteryType = "Blox Fruit", MasteryTarget = 0,
     MSkills = { Z = true, X = true, C = true, V = true, F = false },
 }
@@ -856,6 +857,7 @@ local function raidStep()
     end
 end
 
+local lastAwakenTry, lastAwakenSkill = 0, 0
 -- loops independentes (stats / haki / esp)
 task.spawn(function()
     while true do
@@ -867,6 +869,21 @@ task.spawn(function()
             end
             if S.Haki and plr.Character and not plr.Character:FindFirstChild("HasBuso") then
                 CommF:InvokeServer("Buso")
+            end
+            -- awakening: despertar a fruta no NPC (Check + Awaken), a cada ~30s
+            if S.AwakenFruit and os.clock() - (lastAwakenTry or 0) >= 30 then
+                lastAwakenTry = os.clock()
+                local chk = CommF:InvokeServer("Awakener", "Check")
+                local res = CommF:InvokeServer("Awakener", "Awaken")
+                setStatus("awaken fruta: check=" .. tostring(chk) .. " awaken=" .. tostring(res))
+            end
+            -- ativar a skill despertada (Tool "Awakening"), a cada ~15s
+            if S.AwakenSkill and os.clock() - (lastAwakenSkill or 0) >= 15 then
+                lastAwakenSkill = os.clock()
+                local c = plr.Character
+                local t = plr.Backpack:FindFirstChild("Awakening") or (c and c:FindFirstChild("Awakening"))
+                local rf = t and t:FindFirstChild("RemoteFunction") -- VERIFY: efeito de ligar/desligar
+                if rf then rf:InvokeServer(true) end
             end
         end)
     end
@@ -1131,6 +1148,8 @@ toggle(px, "Auto Bones (Sea 3)", function() return S.Bones end, function(v) S.Bo
 toggle(px, "Auto Baus", function() return S.Chests end, function(v) S.Chests = v end)
 toggle(px, "Auto Stats", function() return S.Stats end, function(v) S.Stats = v end)
 cycle(px, "Stat", { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" }, function() return S.StatChoice end, function(v) S.StatChoice = v end)
+toggle(px, "Auto Awaken Fruta (NPC Awakener)", function() return S.AwakenFruit end, function(v) S.AwakenFruit = v; lastAwakenTry = 0 end)
+toggle(px, "Auto Awakening (ativar skills)", function() return S.AwakenSkill end, function(v) S.AwakenSkill = v end)
 toggle(px, "Auto Haki (Buso)", function() return S.Haki end, function(v) S.Haki = v end)
 toggle(px, "ESP (players + frutas)", function() return S.ESP end, function(v) S.ESP = v end)
 button(px, "Fruta aleatoria (Cousin)", function() call("Cousin", "Cousin", "Buy") end)
@@ -1157,11 +1176,11 @@ local pcfg = newTab("Config")
 input(pcfg, "Velocidade do tween", function() return S.Speed end, function(v) S.Speed = math.clamp(tonumber(v) or S.Speed, 50, 600) end)
 input(pcfg, "Altura sobre o alvo", function() return S.Height end, function(v) S.Height = math.clamp(tonumber(v) or S.Height, 3, 40) end)
 button(pcfg, "Desligar tudo (reabra as abas p/ atualizar os toggles)", function()
-    S.Raid = false; S.Mastery = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
+    S.Raid = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     setStatus("tudo desligado")
 end)
 button(pcfg, "Fechar hub", function()
-    S.Raid = false; S.Mastery = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
+    S.Raid = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     gui:Destroy(); if getgenv then getgenv().BloxHubLoaded = nil end
 end)
 
