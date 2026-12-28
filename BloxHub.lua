@@ -1053,6 +1053,7 @@ local function round(o, r) mk("UICorner", { CornerRadius = UDim.new(0, r or 6) }
 local win = mk("Frame", { Size = UDim2.fromOffset(520, 340), Position = UDim2.fromScale(0.5, 0.5) - UDim2.fromOffset(260, 170),
     BackgroundColor3 = BG, BorderSizePixel = 0 }, gui); round(win, 8)
 
+local uiOk, uiErr = pcall(function()
 local bar = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = PANEL, BorderSizePixel = 0,
     Text = "  BloxHub  -  Sea " .. SEA, TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left }, win); round(bar, 8)
@@ -1246,3 +1247,13 @@ showTab("Farm")
 UIS.InputBegan:Connect(function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.RightControl then win.Visible = not win.Visible end
 end)
+end)
+
+if not uiOk then
+    warn("[BloxHub] erro na UI:", uiErr)
+    if getgenv then getgenv().BloxHubLoaded = nil end
+    mk("TextLabel", { Size = UDim2.new(1, -20, 1, -20), Position = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
+        Text = "ERRO NA UI (me mande este texto):\n\n" .. tostring(uiErr), TextColor3 = Color3.fromRGB(255, 90, 90),
+        TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+        Font = Enum.Font.Code, TextSize = 14 }, win)
+end
