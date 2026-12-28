@@ -35,7 +35,7 @@ local S = {
     BossName = "", Island = nil,
     FastAttack = false, FARange = 60, FADelay = 0.05,
     Raid = false, RaidName = "Flame",
-    AwakenFruit = false, AwakenSkill = false,
+    AwakenFruit = false, AwakenSkill = false, RaidAwaken = true,
     Mastery = false, MasteryType = "Blox Fruit", MasteryTarget = 0,
     MSkills = { Z = true, X = true, C = true, V = true, F = false },
 }
@@ -824,10 +824,31 @@ end
 
 local RaidSpot = { [2] = CFrame.new(-5553, 232, -5930), [3] = CFrame.new(-5500, 314, -2855) }
 local nextChipTry = 0
+local wasInRaid, pendingAwaken = false, false
+
+local function awakenNow()
+    local chk, res
+    pcall(function() chk = CommF:InvokeServer("Awakener", "Check") end)
+    pcall(function() res = CommF:InvokeServer("Awakener", "Awaken") end)
+    setStatus("raid: awaken check=" .. tostring(chk) .. " awaken=" .. tostring(res))
+end
 
 local function raidStep()
     if SEA == 1 then setStatus("raid: so no Sea 2 ou 3"); task.wait(1); return end
-    if inRaid() then
+    local nowIn = inRaid()
+    if wasInRaid and not nowIn and S.RaidAwaken then pendingAwaken = true end
+    wasInRaid = nowIn and true or false
+    if pendingAwaken and not nowIn then
+        -- raid acabou: espera o servidor entregar a recompensa e desperta (3 tentativas)
+        pendingAwaken = false
+        task.wait(4)
+        for _ = 1, 3 do
+            if not S.Raid then return end
+            awakenNow(); task.wait(2)
+        end
+        return
+    end
+    if nowIn then
         local m = nearestEnemyBy(function(m) return (m.HumanoidRootPart.Position - root().Position).Magnitude < 1500 end)
         if m then setStatus("raid: " .. m.Name); fight(m, "Raid", S.Weapon)
         else
@@ -1142,6 +1163,7 @@ local px = newTab("Extras")
 toggle(px, "Auto Boss (nome abaixo)", function() return S.Boss end, function(v) S.Boss = v end)
 input(px, "Nome do boss", function() return S.BossName end, function(v) S.BossName = v end)
 toggle(px, "Auto Raid (Sea 2/3, lvl 1100+)", function() return S.Raid end, function(v) S.Raid = v end)
+toggle(px, "Raid: despertar fruta ao terminar", function() return S.RaidAwaken end, function(v) S.RaidAwaken = v end)
 cycle(px, "Raid", RaidList, function() return S.RaidName end, function(v) S.RaidName = v end)
 toggle(px, "Auto Elite Hunter", function() return S.Elite end, function(v) S.Elite = v end)
 toggle(px, "Auto Bones (Sea 3)", function() return S.Bones end, function(v) S.Bones = v end)
