@@ -1,13 +1,17 @@
 --[[
   BloxHub — Blox Fruits
   Tabs: Farm | Frutas | Sea | CDK | Guitarra | Extras | Creditos | Config
-  Toggle UI: RightControl
+  Abrir/fechar: botao BH na tela ou RightControl
   Zero dependências externas (UI própria, sem loadstring de terceiros).
   Tudo marcado com -- VERIFY depende do build atual do jogo.
 ]]
 
-if getgenv and getgenv().BloxHubLoaded then return end
-if getgenv then getgenv().BloxHubLoaded = true end
+-- executar de novo substitui a copia anterior (loops, conexoes e janela)
+local env = (getgenv and getgenv()) or _G
+if type(env.BloxHubStop) == "function" then pcall(env.BloxHubStop) end
+local RUN = { on = true, conns = {} }
+local function bind(sig, fn) local c = sig:Connect(fn); RUN.conns[#RUN.conns + 1] = c; return c end
+
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players  = game:GetService("Players")
@@ -19,7 +23,9 @@ local VIM      = game:GetService("VirtualInputManager")
 local VU       = game:GetService("VirtualUser")
 
 local plr   = Players.LocalPlayer
-local CommF = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
+local Remotes = RS:WaitForChild("Remotes", 20)
+local CommF = Remotes and Remotes:WaitForChild("CommF_", 20)
+if not CommF then warn("[BloxHub] CommF_ nao encontrado: nao e Blox Fruits ou o jogo mudou"); return end
 
 ------------------------------------------------------------------ STATE
 local S = {
@@ -33,7 +39,7 @@ local S = {
     Chests = false, Boss = false, Elite = false, Bones = false,
     Stats = false, StatChoice = "Melee", Haki = false, ESP = false,
     BossName = "", Island = nil,
-    FastAttack = false, FARange = 60, FADelay = 0.05,
+    FastAttack = false, FARange = 60, FADelay = 0.1,
     Raid = false, RaidName = "Flame",
     AwakenFruit = false, AwakenSkill = false, RaidAwaken = true,
     FruitFA = false, FruitDelay = 0.12,
@@ -43,7 +49,22 @@ local S = {
 local statusText = "idle"
 local setStatus = function(t) statusText = t end
 
-local SEA = ({ [2753915549] = 1, [4442272183] = 2, [7449423635] = 3 })[game.PlaceId] or 1
+local SEA = ({
+    [2753915549] = 1, [85211729168715] = 1,
+    [4442272183] = 2, [79091703265657] = 2,
+    [7449423635] = 3, [100117331123089] = 3,
+})[game.PlaceId]
+if not SEA then
+    local map = workspace:FindFirstChild("Map")
+    SEA = map and ((map:FindFirstChild("Turtle") and 3) or (map:FindFirstChild("Dressrosa") and 2)) or 1
+end
+
+local function allOff()
+    for _, k in ipairs({ "Farm", "Fruit", "SeaBeast", "Leviathan", "CDK", "Guitar", "Sail", "Chests", "Boss", "Elite",
+        "Bones", "Stats", "Haki", "ESP", "FastAttack", "FruitFA", "Raid", "Mastery", "AwakenFruit", "AwakenSkill" }) do
+        S[k] = false
+    end
+end
 
 ------------------------------------------------------------------ HELPERS
 local function root()  local c = plr.Character; return c and c:FindFirstChild("HumanoidRootPart") end
@@ -56,23 +77,39 @@ local function farming() return S.Farm or S.Mastery end
 local function anyOn() return S.Farm or S.Mastery or S.Fruit or S.SeaBeast or S.Leviathan or S.CDK or S.Guitar or S.Sail
     or S.Chests or S.Boss or S.Elite or S.Bones or S.Raid end
 
-plr.Idled:Connect(function()
+bind(plr.Idled, function()
     VU:CaptureController(); VU:ClickButton2(Vector2.new())
 end)
 
-RunS.Stepped:Connect(function()
-    if not anyOn() then return end
+-- noclip so enquanto o script esta movendo/lutando; depois devolve a colisao
+local busyUntil, noclipped = 0, {}
+local function busy() busyUntil = os.clock() + 0.35 end
+local function restoreClip()
+    for part in pairs(noclipped) do pcall(function() part.CanCollide = true end) end
+    noclipped = {}
+end
+bind(RunS.Stepped, function()
+    if os.clock() > busyUntil then
+        if next(noclipped) then restoreClip() end
+        return
+    end
     local c = plr.Character; if not c then return end
-    for _, p in ipairs(c:GetDescendants()) do
-        if p:IsA("BasePart") then p.CanCollide = false end
+    for _, p in ipairs(c:GetChildren()) do
+        if p:IsA("BasePart") and p.CanCollide then noclipped[p] = true; p.CanCollide = false end
     end
     local r = root(); if r then r.AssemblyLinearVelocity = Vector3.zero end
 end)
+
+-- alvos que nao tomam dano / nao somem ficam ignorados por um tempo
+local ignored = setmetatable({}, { __mode = "k" })
+local function skip(o, secs) ignored[o] = os.clock() + secs end
+local function skipped(o) return ignored[o] ~= nil and os.clock() < ignored[o] end
 
 -- tween com cancelamento: ok() retorna false => aborta
 local function moveTo(cf, ok)
     local r = root(); if not r then return false end
     local d = (r.Position - cf.Position).Magnitude
+    busy()
     if d < 6 then r.CFrame = cf; return true end
     local t = TS:Create(r, TweenInfo.new(d / S.Speed, Enum.EasingStyle.Linear), { CFrame = cf })
     local done = false
@@ -80,7 +117,8 @@ local function moveTo(cf, ok)
     t:Play()
     while not done do
         task.wait(0.1)
-        if not ok() or not root() then t:Cancel(); return false end
+        busy()
+        if not RUN.on or not ok() or root() ~= r then t:Cancel(); return false end
     end
     return true
 end
@@ -106,13 +144,33 @@ local function key(k)
     VIM:SendKeyEvent(false, Enum.KeyCode[k], false, game)
 end
 
-local lastSkill = 0
+local RegAttack, RegHit -- preenchidos na secao FAST ATTACK
+local lastSkill, lastClick = 0, 0
+local function swing()
+    if S.FastAttack and RegAttack and RegHit and activeWeapon() ~= "Blox Fruit" and activeWeapon() ~= "Gun" then return end
+    if S.FruitFA and activeWeapon() == "Blox Fruit" then return end
+    if os.clock() - lastClick < 0.2 then return end
+    lastClick = os.clock()
+    VU:ClickButton1(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+end
 local function attack(useSkills)
     equip()
-    VU:ClickButton1(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+    swing()
     if useSkills and os.clock() - lastSkill > S.SkillCD then
         lastSkill = os.clock()
         for k, on in pairs(S.Mastery and S.MSkills or S.Skills) do if on then key(k) end end
+    end
+end
+
+-- true quando o alvo passa 15s sem perder vida
+local function stuckCheck(m)
+    local last, since = math.huge, os.clock()
+    return function()
+        local h = m:FindFirstChildOfClass("Humanoid")
+        if not h then return false end
+        if h.Health < last then last, since = h.Health, os.clock() end
+        if os.clock() - since > 15 then skip(m, 30); return true end
+        return false
     end
 end
 
@@ -120,12 +178,38 @@ end
 local function pin(part, extra)
     local r = root(); if not r or not part then return end
     local p = part.Position + Vector3.new(0, S.Height + (extra or 0), 0)
+    busy()
     r.CFrame = CFrame.new(p, part.Position)
 end
 
 ------------------------------------------------------------------ FARM (data-driven)
-local Quests
-pcall(function() Quests = require(RS:WaitForChild("Quests")) end) -- VERIFY: ModuleScript com [questName][i] = {LevelReq, Task, ...}
+-- carregados em segundo plano: se faltarem, a interface abre mesmo assim
+local Quests, Guide
+task.spawn(function()
+    local q = RS:WaitForChild("Quests", 20)
+    if q then pcall(function() Quests = require(q) end) end
+    local g = RS:WaitForChild("GuideModule", 10)
+    if g then pcall(function() Guide = require(g) end) end
+end)
+
+-- NPC que da a quest daquele nivel (GuideModule.Data.NPCList[part].Levels)
+local function questPoint(req)
+    local list = Guide and Guide.Data and Guide.Data.NPCList
+    if type(list) ~= "table" then return end
+    for part, info in pairs(list) do
+        if type(info) == "table" and type(info.Levels) == "table" then
+            for _, lv in pairs(info.Levels) do
+                if lv == req then
+                    local ok, cf = pcall(function()
+                        if part.Parent.Name == "Marine Leader" then return nil end
+                        return part.CFrame
+                    end)
+                    if ok and cf then return cf end
+                end
+            end
+        end
+    end
+end
 
 local function levelRange()
     if SEA == 1 then return 0, 699 elseif SEA == 2 then return 700, 1499 else return 1500, 99999 end
@@ -159,12 +243,13 @@ local function questVisible()
 end
 
 local currentQuest
+local nextQuestTry = 0
 local function findMob(task)
     local r = root(); if not r then return end
     local best, bd = nil, math.huge
     for _, m in ipairs(workspace.Enemies:GetChildren()) do
         local hrp = m:FindFirstChild("HumanoidRootPart")
-        if hrp and alive(m) then
+        if hrp and alive(m) and not skipped(m) then
             for mobName in pairs(task) do
                 if m.Name == mobName or m.Name:find(mobName, 1, true) then
                     local d = (hrp.Position - r.Position).Magnitude
@@ -176,23 +261,25 @@ local function findMob(task)
     return best
 end
 
-local function goToSpawn(task)
-    local folder = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-    local r = root(); if not folder or not r then return false end
-    local best, bd = nil, math.huge
+local spawnIdx = 0
+local function goToSpawn(task_)
+    local origin = workspace:FindFirstChild("_WorldOrigin")
+    local folder = origin and origin:FindFirstChild("EnemySpawns")
+    if not folder then return false end
+    local spots = {}
     for _, p in ipairs(folder:GetChildren()) do
-        for mobName in pairs(task) do
-            if p.Name:find(mobName, 1, true) then
-                local d = (p.Position - r.Position).Magnitude
-                if d < bd then best, bd = p, d end
-            end
+        for mobName in pairs(task_) do
+            if p.Name:find(mobName, 1, true) then spots[#spots + 1] = p; break end
         end
     end
-    if best then
-        setStatus("indo pro spawn")
-        return moveTo(best.CFrame + Vector3.new(0, S.Height, 0), function() return farming() end)
-    end
-    return false
+    if #spots == 0 then return false end
+    spawnIdx = spawnIdx % #spots + 1
+    setStatus("indo pro spawn " .. spawnIdx .. "/" .. #spots)
+    local there = moveTo(spots[spawnIdx].CFrame + Vector3.new(0, S.Height + 15, 0), farming)
+    -- espera ate 3s no ar pelo respawn
+    local t0 = os.clock()
+    while there and farming() and os.clock() - t0 < 3 and not findMob(task_) do busy(); task.wait(0.2) end
+    return there
 end
 
 local function masteryDone()
@@ -209,11 +296,24 @@ local function farmStep()
     if not q then setStatus("farm: sem quest valida (Quests module?)"); task.wait(1); return end
     local id = q.name .. ":" .. q.idx
     if currentQuest ~= id or not questVisible() then
-        pcall(function() CommF:InvokeServer("AbandonQuest") end)
-        task.wait(0.3)
-        pcall(function() CommF:InvokeServer("StartQuest", q.name, q.idx) end)
-        currentQuest = id
-        task.wait(0.5)
+        local point = questPoint(q.req)
+        if point and os.clock() >= nextQuestTry then
+            local r = root(); if not r then return end
+            if (r.Position - point.Position).Magnitude > 8 then
+                setStatus("farm: indo ao NPC da quest")
+                if not moveTo(point * CFrame.new(0, 4, 2), farming) then return end
+                task.wait(0.3)
+            end
+            if questVisible() and currentQuest ~= id then
+                pcall(function() CommF:InvokeServer("AbandonQuest") end)
+                task.wait(0.5)
+            end
+            pcall(function() CommF:InvokeServer("StartQuest", q.name, q.idx) end)
+            currentQuest = id
+            task.wait(0.7)
+            -- recusou? farma sem quest e so tenta de novo em 30s
+            if not questVisible() then nextQuestTry = os.clock() + 30 end
+        end
     end
     local mob = findMob(q.task)
     if not mob then
@@ -223,7 +323,8 @@ local function farmStep()
     setStatus("farm: " .. mob.Name .. " (lv " .. q.req .. "+)")
     local hrp = mob.HumanoidRootPart
     if not moveTo(hrp.CFrame + Vector3.new(0, S.Height, 0), function() return farming() and alive(mob) end) then return end
-    while farming() and alive(mob) and root() do
+    local stuck = stuckCheck(mob)
+    while farming() and alive(mob) and root() and hrp.Parent and not stuck() do
         pin(hrp)
         attack(S.Mastery)
         task.wait(0.1)
@@ -234,7 +335,7 @@ end
 local function droppedFruits()
     local out = {}
     for _, o in ipairs(workspace:GetChildren()) do
-        if o:IsA("Tool") and o.Name:find("Fruit") and o:FindFirstChild("Handle") then
+        if (o:IsA("Tool") or o:IsA("Model")) and o.Name:find("Fruit") and o:FindFirstChild("Handle") and not skipped(o) then
             out[#out + 1] = o
         end
     end
@@ -257,6 +358,7 @@ local function fruitStep()
         end)
     end
     task.wait(0.6)
+    if f.Parent == workspace then skip(f, 30) end -- nao pegou: nao fica preso nela
     if S.Store then
         for _, t in ipairs(plr.Backpack:GetChildren()) do
             if t:IsA("Tool") and t.Name:find("Fruit") then
@@ -281,7 +383,7 @@ local function seaTarget(wantLeviathan)
                 local isBeast = m.Name:lower():find("seabeast") ~= nil
                 if (wantLeviathan and isLev) or (not wantLeviathan and isBeast) then
                     local part = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
-                    if part and (alive(m) or not m:FindFirstChildOfClass("Humanoid")) then
+                    if part and not skipped(m) and (alive(m) or not m:FindFirstChildOfClass("Humanoid")) then
                         local d = (part.Position - r.Position).Magnitude
                         if d < bd then best, bd = { model = m, part = part }, d end
                     end
@@ -299,7 +401,8 @@ local function seaStep(wantLeviathan)
     setStatus(flag .. ": " .. t.model.Name)
     local stillOn = function() return S[flag] and t.model.Parent end
     if not moveTo(CFrame.new(t.part.Position + Vector3.new(0, S.Height + 35, 0)), stillOn) then return true end
-    while stillOn() and root() and (alive(t.model) or not t.model:FindFirstChildOfClass("Humanoid")) do
+    local stuck = stuckCheck(t.model)
+    while stillOn() and root() and not stuck() and (alive(t.model) or not t.model:FindFirstChildOfClass("Humanoid")) do
         pin(t.part, 35)
         attack(true)
         task.wait(0.1)
@@ -334,7 +437,8 @@ end
 
 local function clickDialogue()
     pcall(function()
-        if require(RS:WaitForChild("DialogueController")).Active then
+        local dc = RS:FindFirstChild("DialogueController")
+        if dc and require(dc).Active then
             VU:Button1Down(Vector2.new(0, 0)); VU:Button1Down(Vector2.new(0, 0))
         end
     end)
@@ -350,7 +454,7 @@ end
 
 local function bossByName(name)
     for _, m in ipairs(workspace.Enemies:GetChildren()) do
-        if m.Name == name and alive(m) and m:FindFirstChild("HumanoidRootPart") then return m end
+        if m.Name == name and alive(m) and not skipped(m) and m:FindFirstChild("HumanoidRootPart") then return m end
     end
 end
 
@@ -359,7 +463,7 @@ local function nearestEnemyBy(pred)
     local best, bd = nil, math.huge
     for _, m in ipairs(workspace.Enemies:GetChildren()) do
         local hrp = m:FindFirstChild("HumanoidRootPart")
-        if hrp and alive(m) and (not pred or pred(m)) then
+        if hrp and alive(m) and not skipped(m) and (not pred or pred(m)) then
             local d = (hrp.Position - r.Position).Magnitude
             if d < bd then best, bd = m, d end
         end
@@ -387,13 +491,14 @@ local function location(name)
 end
 
 -- luta ate morrer (ou flag desligar). tt = tipo de arma
-local function fight(m, flag, tt, sideways)
+local function fight(m, flag, tt)
     local hrp = m:FindFirstChild("HumanoidRootPart"); if not hrp then return end
     if not moveTo(hrp.CFrame + Vector3.new(0, S.Height, 0), function() return S[flag] and alive(m) end) then return end
-    while S[flag] and alive(m) and root() and hum() and hum().Health > 0 do
+    local stuck = stuckCheck(m)
+    while S[flag] and alive(m) and root() and hum() and hum().Health > 0 and hrp.Parent and not stuck() do
         if tt then equipType(tt) end
         pin(hrp, 0)
-        VU:ClickButton1(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+        swing()
         task.wait(0.1)
     end
 end
@@ -509,6 +614,13 @@ local function cdkProgress()
     if ok and type(p) == "table" then return p.Good, p.Evil end
 end
 
+local lastTrial = {}
+local function startTrial(side)
+    if os.clock() - (lastTrial[side] or -99) < 10 then return end
+    lastTrial[side] = os.clock()
+    pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", side) end)
+end
+
 local dealerIdx = 1
 local function goodBoat()
     local dealers = {}
@@ -544,7 +656,7 @@ local function cdkStep()
     if good == 4 and evil == 4 and cursed then
         local boss = bossByName("Cursed Skeleton Boss")
         if boss then setStatus("cdk: Cursed Skeleton Boss"); fight(boss, "CDK", "Sword"); return end
-        pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", "Evil") end)
+        startTrial("Evil")
         local ped3 = cursed:FindFirstChild("Pedestal3")
         local gem = cursed:FindFirstChild("PlacedGem")
         if gem and gem.Transparency ~= 0 and ped3 then
@@ -561,7 +673,7 @@ local function cdkStep()
     -- Good trial (Tushita)
     if good ~= 4 and good ~= -2 then
         if swapSword("Tushita") then return end
-        pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", "Good") end)
+        startTrial("Good")
         if good == -3 then
             goodBoat()
         elseif good == -4 then
@@ -586,7 +698,7 @@ local function cdkStep()
 
     -- Evil trial (Yama)
     if evil ~= 3 and evil ~= 4 and swapSword("Yama") then return end
-    pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", "Evil") end)
+    startTrial("Evil")
     if evil == -3 then
         local b = bossByName("Marine Commodore")
         if b then setStatus("cdk evil 3: Marine Commodore"); fight(b, "CDK", "Sword")
@@ -603,7 +715,10 @@ local function cdkStep()
         end) or nearestEnemyBy()
         if m then fight(m, "CDK", "Sword") else task.wait(0.5) end
     elseif evil == -5 then
-        task.spawn(function() pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end) end)
+        if os.clock() - (lastTrial.bones or -99) > 10 then
+            lastTrial.bones = os.clock()
+            pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end)
+        end
         local hell = location("Hell Dimension")
         local r = root()
         if hell and r and (hell.Position - r.Position).Magnitude > 1000 then
@@ -675,6 +790,7 @@ local function sailStep()
         dir = Vector3.new(math.cos(patrolAngle), 0, math.sin(patrolAngle))
         setStatus("sail: patrulhando")
     end
+    if dir.Magnitude < 1 then return end
     local look = seat.CFrame.LookVector * Vector3.new(1, 0, 1)
     local cross = look:Cross(dir.Unit).Y
     seat.Throttle = 1
@@ -685,9 +801,8 @@ end
 ------------------------------------------------------------------ EXTRAS 2: boss, elite, bones, baus, stats, haki, esp, utilidades
 local function chestList()
     local out = {}
-    local box = workspace:FindFirstChild("ChestModels") or workspace -- VERIFY: local dos baus
-    for _, o in ipairs(box:GetDescendants()) do
-        if o:IsA("BasePart") and o.Name:match("^Chest%d") and o.Parent and not o:GetAttribute("BHDone") then
+    for _, o in ipairs(game:GetService("CollectionService"):GetTagged("_ChestTagged")) do
+        if o:IsA("BasePart") and o:IsDescendantOf(workspace) and not o:GetAttribute("IsDisabled") and not skipped(o) then
             out[#out + 1] = o
         end
     end
@@ -702,7 +817,7 @@ local function chestStep()
     setStatus("bau: " .. c.Name)
     moveTo(c.CFrame, function() return S.Chests end)
     task.wait(0.4)
-    c:SetAttribute("BHDone", true) -- evita loop se o bau nao some
+    skip(c, 60) -- evita loop se o bau nao some
     return true
 end
 
@@ -741,8 +856,8 @@ end
 
 ------------------------------------------------------------------ FAST ATTACK (RegisterAttack / RegisterHit)
 local Net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
-local RegAttack = Net and Net:FindFirstChild("RE/RegisterAttack")
-local RegHit    = Net and Net:FindFirstChild("RE/RegisterHit")
+RegAttack = Net and Net:FindFirstChild("RE/RegisterAttack")
+RegHit    = Net and Net:FindFirstChild("RE/RegisterHit")
 
 -- VERIFY: token de validacao do RegisterHit. Formato usado por scripts publicos;
 -- se o jogo trocar o esquema, ajuste so esta funcao.
@@ -765,7 +880,7 @@ local function fastAttackTargets()
     local hits, first = {}, nil
     for _, m in ipairs(workspace.Enemies:GetChildren()) do
         local hrp = m:FindFirstChild("HumanoidRootPart")
-        if hrp and alive(m) and (hrp.Position - r.Position).Magnitude <= S.FARange then
+        if hrp and alive(m) and (hrp.Position - r.Position).Magnitude <= S.FARange and #hits < 8 then
             local part = m:FindFirstChild("Head") or hrp
             hits[#hits + 1] = { m, part }
             first = first or part
@@ -775,11 +890,11 @@ local function fastAttackTargets()
 end
 
 task.spawn(function()
-    while true do
+    while RUN.on do
         task.wait(S.FADelay)
         if S.FastAttack and (activeWeapon() == "Melee" or activeWeapon() == "Sword") and RegAttack and RegHit and root() and hum() and hum().Health > 0 then
             pcall(function()
-                if not hasMeleeOrSword() then equipType(S.Weapon == "Sword" and "Sword" or "Melee") end
+                if not hasMeleeOrSword() then return end -- quem equipa e o modulo ativo
                 local hits, first = fastAttackTargets()
                 if hits and #hits > 0 then
                     RegAttack:FireServer(0)
@@ -888,7 +1003,7 @@ local function heldFruit()
 end
 
 task.spawn(function()
-    while true do
+    while RUN.on do
         task.wait(math.max(S.FruitDelay, 0.12)) -- a referencia usa 0.12s como minimo
         if S.FruitFA and root() and hum() and hum().Health > 0 then
             pcall(function()
@@ -916,7 +1031,7 @@ end)
 local lastAwakenTry, lastAwakenSkill = 0, 0
 -- loops independentes (stats / haki / esp)
 task.spawn(function()
-    while true do
+    while RUN.on do
         task.wait(2)
         pcall(function()
             if S.Stats then
@@ -946,25 +1061,30 @@ task.spawn(function()
 end)
 
 local espObjs = {}
-local function clearESP() for _, o in ipairs(espObjs) do pcall(function() o:Destroy() end) end; espObjs = {} end
-task.spawn(function()
-    while true do
-        task.wait(1.5)
-        clearESP()
-        if S.ESP then
-            pcall(function()
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= plr and p.Character then
-                        local h = Instance.new("Highlight"); h.FillColor = Color3.fromRGB(255, 70, 70)
-                        h.FillTransparency = 0.6; h.Parent = p.Character; espObjs[#espObjs + 1] = h
-                    end
-                end
-                for _, f in ipairs(droppedFruits()) do
-                    local h = Instance.new("Highlight"); h.FillColor = Color3.fromRGB(80, 255, 120)
-                    h.Parent = f; espObjs[#espObjs + 1] = h
-                end
-            end)
+local function espSync(want)
+    for o, h in pairs(espObjs) do
+        if not want[o] or not h.Parent then pcall(function() h:Destroy() end); espObjs[o] = nil end
+    end
+    for o, color in pairs(want) do
+        if not espObjs[o] then
+            local h = Instance.new("Highlight"); h.FillColor = color; h.FillTransparency = 0.6; h.Parent = o
+            espObjs[o] = h
         end
+    end
+end
+task.spawn(function()
+    while RUN.on do
+        task.wait(1.5)
+        pcall(function()
+            local want = {}
+            if S.ESP then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= plr and p.Character then want[p.Character] = Color3.fromRGB(255, 70, 70) end
+                end
+                for _, f in ipairs(droppedFruits()) do want[f] = Color3.fromRGB(80, 255, 120) end
+            end
+            espSync(want)
+        end)
     end
 end)
 
@@ -992,7 +1112,7 @@ local function serverHop()
     end)
     if ok and data and data.data then
         for _, s in ipairs(data.data) do
-            if s.playing < s.maxPlayers - 1 and s.id ~= game.JobId then
+            if s.playing and s.playing < s.maxPlayers - 1 and s.id ~= game.JobId then
                 game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, s.id, plr)
                 return
             end
@@ -1003,7 +1123,7 @@ end
 
 ------------------------------------------------------------------ LOOP PRINCIPAL (fruta > leviathan > sea beast > cdk > guitarra > sail > elite > boss > bones > baus > farm)
 task.spawn(function()
-    while true do
+    while RUN.on do
         task.wait(0.1)
         if anyOn() and root() and hum() and hum().Health > 0 then
             local ok, err = pcall(function()
@@ -1011,8 +1131,8 @@ task.spawn(function()
                 if S.Raid then raidStep(); return end
                 if S.Leviathan and seaStep(true) then return end
                 if S.SeaBeast and seaStep(false) then return end
-                if S.CDK then cdkStep(); return end
-                if S.Guitar then guitarStep(); return end
+                if S.CDK then cdkStep(); task.wait(0.5); return end
+                if S.Guitar then guitarStep(); task.wait(0.5); return end
                 if S.Sail then sailStep(); return end
                 if S.Elite then eliteStep(); return end
                 if S.Boss then bossStep(); return end
@@ -1037,8 +1157,18 @@ end
 
 ------------------------------------------------------------------ UI
 local parent = (gethui and gethui()) or game:GetService("CoreGui")
+for _, g in ipairs(parent:GetChildren()) do if g.Name == "BloxHub" then g:Destroy() end end -- janelas antigas
 local gui = Instance.new("ScreenGui"); gui.Name = "BloxHub"; gui.ResetOnSpawn = false
 gui.Parent = parent
+env.BloxHubStop = function()
+    RUN.on = false
+    allOff()
+    for _, c in ipairs(RUN.conns) do pcall(function() c:Disconnect() end) end
+    restoreClip()
+    pcall(function() espSync({}) end)
+    gui:Destroy()
+    env.BloxHubStop = nil
+end
 
 local BG, PANEL, ACC, TXT = Color3.fromRGB(20, 22, 28), Color3.fromRGB(30, 33, 42), Color3.fromRGB(88, 130, 255), Color3.fromRGB(230, 232, 240)
 
@@ -1052,11 +1182,34 @@ local function round(o, r) mk("UICorner", { CornerRadius = UDim.new(0, r or 6) }
 
 local win = mk("Frame", { Size = UDim2.fromOffset(520, 340), Position = UDim2.fromScale(0.5, 0.5) - UDim2.fromOffset(260, 170),
     BackgroundColor3 = BG, BorderSizePixel = 0 }, gui); round(win, 8)
+win.AnchorPoint = Vector2.new(0.5, 0.5); win.Position = UDim2.fromScale(0.5, 0.5)
+-- encolhe em tela pequena (celular)
+local scale = mk("UIScale", {}, win)
+local function fit()
+    local cam = workspace.CurrentCamera
+    local v = cam and cam.ViewportSize
+    if v and v.X > 0 then scale.Scale = math.clamp(math.min(v.X * 0.7 / 520, v.Y * 0.75 / 340), 0.5, 1) end
+end
+fit()
+if workspace.CurrentCamera then bind(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit) end
 
 local uiOk, uiErr = pcall(function()
 local bar = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = PANEL, BorderSizePixel = 0,
     Text = "  BloxHub  -  Sea " .. SEA, TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left }, win); round(bar, 8)
+
+-- botoes de fechar/minimizar + botao flutuante (celular nao tem RightControl)
+local function flip() win.Visible = not win.Visible end
+local function corner(text, x, color, fn)
+    local b = mk("TextButton", { Size = UDim2.fromOffset(28, 22), Position = UDim2.new(1, x, 0, 4), BackgroundColor3 = color,
+        Text = text, TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 14 }, bar); round(b, 4)
+    b.MouseButton1Click:Connect(fn)
+end
+corner("X", -32, Color3.fromRGB(170, 50, 60), function() env.BloxHubStop() end)
+corner("-", -64, BG, flip)
+local float = mk("TextButton", { Size = UDim2.fromOffset(44, 44), Position = UDim2.new(0, 8, 0.35, 0), BackgroundColor3 = ACC,
+    Text = "BH", TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 16 }, gui); round(float, 22)
+float.MouseButton1Click:Connect(flip)
 
 -- drag
 do
@@ -1066,13 +1219,13 @@ do
             dragging, start, orig = true, i.Position, win.Position
         end
     end)
-    UIS.InputChanged:Connect(function(i)
+    bind(UIS.InputChanged, function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - start
             win.Position = UDim2.new(orig.X.Scale, orig.X.Offset + d.X, orig.Y.Scale, orig.Y.Offset + d.Y)
         end
     end)
-    UIS.InputEnded:Connect(function(i)
+    bind(UIS.InputEnded, function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
     end)
 end
@@ -1083,7 +1236,14 @@ mk("UIListLayout", { Padding = UDim.new(0, 4) }, tabsFrame)
 local status = mk("TextLabel", { Size = UDim2.new(1, -12, 0, 20), Position = UDim2.new(0, 6, 1, -22), BackgroundTransparency = 1,
     Text = "idle", TextColor3 = Color3.fromRGB(150, 155, 170), Font = Enum.Font.Gotham, TextSize = 12,
     TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, win)
-task.spawn(function() while gui.Parent do status.Text = "status: " .. statusText; task.wait(0.25) end end)
+local refreshers = {}
+task.spawn(function()
+    while RUN.on and gui.Parent do
+        status.Text = "status: " .. statusText
+        for _, f in ipairs(refreshers) do f() end -- toggles sempre mostram o estado real
+        task.wait(0.25)
+    end
+end)
 
 local pages, tabButtons = {}, {}
 local function showTab(name)
@@ -1106,8 +1266,15 @@ end
 local function toggle(page, text, get, set)
     local b = mk("TextButton", { Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = PANEL, TextColor3 = TXT,
         Font = Enum.Font.Gotham, TextSize = 13, AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left }, page); round(b)
-    local function refresh() b.Text = "  " .. text .. "   [" .. (get() and "ON" or "OFF") .. "]"
-        b.BackgroundColor3 = get() and Color3.fromRGB(45, 80, 150) or PANEL end
+    local shown
+    local function refresh()
+        local v = get() and true or false
+        if v == shown then return end
+        shown = v
+        b.Text = "  " .. text .. "   [" .. (v and "ON" or "OFF") .. "]"
+        b.BackgroundColor3 = v and Color3.fromRGB(45, 80, 150) or PANEL
+    end
+    refreshers[#refreshers + 1] = refresh
     b.MouseButton1Click:Connect(function() set(not get()); refresh() end)
     refresh()
 end
@@ -1153,7 +1320,7 @@ toggle(pf, "Maestria: skill F", function() return S.MSkills.F end, function(v) S
 toggle(pf, "Fast Attack de Fruta (fruta na mao)", function() return S.FruitFA end, function(v) S.FruitFA = v end)
 toggle(pf, "Fast Attack (Melee/Sword)", function() return S.FastAttack end, function(v) S.FastAttack = v end)
 input(pf, "Alcance do fast attack", function() return S.FARange end, function(v) S.FARange = math.clamp(tonumber(v) or S.FARange, 10, 200) end)
-input(pf, "Delay do fast attack (s)", function() return S.FADelay end, function(v) S.FADelay = math.clamp(tonumber(v) or S.FADelay, 0.02, 0.5) end)
+input(pf, "Delay do fast attack (s)", function() return S.FADelay end, function(v) S.FADelay = math.clamp(tonumber(v) or S.FADelay, 0.08, 0.5) end)
 
 -- Frutas
 local pr = newTab("Frutas")
@@ -1215,7 +1382,8 @@ button(px, "Fruta aleatoria (Cousin)", function() call("Cousin", "Cousin", "Buy"
 button(px, "Server hop", serverHop)
 local islands = islandNames()
 if #islands > 0 then
-    cycle(px, "Ilha", islands, function() return S.Island or islands[1] end, function(v) S.Island = v end)
+    S.Island = islands[1]
+    cycle(px, "Ilha", islands, function() return S.Island end, function(v) S.Island = v end)
     button(px, "Teleportar pra ilha", tpIsland)
 end
 button(px, "Viajar Sea 1 (Main)", function() call("TravelMain", "TravelMain") end)
@@ -1234,24 +1402,17 @@ round(credit, 8)
 local pcfg = newTab("Config")
 input(pcfg, "Velocidade do tween", function() return S.Speed end, function(v) S.Speed = math.clamp(tonumber(v) or S.Speed, 50, 600) end)
 input(pcfg, "Altura sobre o alvo", function() return S.Height end, function(v) S.Height = math.clamp(tonumber(v) or S.Height, 3, 40) end)
-button(pcfg, "Desligar tudo (reabra as abas p/ atualizar os toggles)", function()
-    S.Raid = false; S.FruitFA = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    setStatus("tudo desligado")
-end)
-button(pcfg, "Fechar hub", function()
-    S.Raid = false; S.FruitFA = false; S.Mastery = false; S.AwakenFruit = false; S.AwakenSkill = false; S.Farm, S.Fruit, S.SeaBeast, S.Leviathan, S.CDK, S.Guitar, S.Sail, S.Chests, S.Boss, S.Elite, S.Bones, S.Stats, S.Haki, S.ESP, S.FastAttack = false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    gui:Destroy(); if getgenv then getgenv().BloxHubLoaded = nil end
-end)
+button(pcfg, "Desligar tudo", function() allOff(); setStatus("tudo desligado") end)
+button(pcfg, "Fechar hub", function() env.BloxHubStop() end)
 
 showTab("Farm")
-UIS.InputBegan:Connect(function(i, gp)
+bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.RightControl then win.Visible = not win.Visible end
 end)
 end)
 
 if not uiOk then
     warn("[BloxHub] erro na UI:", uiErr)
-    if getgenv then getgenv().BloxHubLoaded = nil end
     mk("TextLabel", { Size = UDim2.new(1, -20, 1, -20), Position = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
         Text = "ERRO NA UI (me mande este texto):\n\n" .. tostring(uiErr), TextColor3 = Color3.fromRGB(255, 90, 90),
         TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
